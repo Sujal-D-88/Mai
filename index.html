@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Grandma's Listener</title>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background-color: #f0f0f0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+        }
+        
+        #toggleBtn {
+            width: 250px;
+            height: 250px;
+            border-radius: 50%;
+            border: none;
+            font-size: 24px;
+            font-weight: bold;
+            color: white;
+            background-color: #2ecc71; /* Green for ON */
+            box-shadow: 0 10px 20px rgba(0,0,0,0.2);
+            cursor: pointer;
+            transition: transform 0.1s, background-color 0.3s;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+        }
+
+        #toggleBtn:active {
+            transform: scale(0.95);
+        }
+
+        #toggleBtn.active {
+            background-color: #e74c3c; /* Red for OFF */
+            animation: pulse 2s infinite;
+        }
+
+        #status {
+            margin-top: 20px;
+            font-size: 1.2rem;
+            color: #333;
+        }
+
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(231, 76, 60, 0.7); }
+            70% { box-shadow: 0 0 0 20px rgba(231, 76, 60, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(231, 76, 60, 0); }
+        }
+    </style>
+</head>
+<body>
+
+    <button id="toggleBtn">
+        <span>TAP TO START</span>
+    </button>
+    <p id="status">Microphone is OFF</p>
+
+    <script>
+        let audioContext;
+        let mediaStream;
+        let source;
+        let isRunning = false;
+        
+        const btn = document.getElementById('toggleBtn');
+        const status = document.getElementById('status');
+
+        btn.addEventListener('click', async () => {
+            if (!isRunning) {
+                await startListening();
+            } else {
+                stopListening();
+            }
+        });
+
+        async function startListening() {
+            try {
+                // 1. Initialize Audio Context (must be user-triggered)
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                
+                // 2. Request Mic Access
+                // echoCancellation: false reduces processing (lower latency) but risks feedback loop
+                // if she is wearing airtight headphones, false is better.
+                mediaStream = await navigator.mediaDevices.getUserMedia({
+                    audio: {
+                        echoCancellation: false, 
+                        noiseSuppression: false,
+                        autoGainControl: true,
+                        latency: 0
+                    }
+                });
+
+                // 3. Create Source and Connect to Destination (Speakers/Bluetooth)
+                source = audioContext.createMediaStreamSource(mediaStream);
+                source.connect(audioContext.destination);
+
+                // UI Updates
+                isRunning = true;
+                btn.classList.add('active');
+                btn.innerHTML = "<span>LISTENING...</span><small>Tap to Stop</small>";
+                status.innerText = "Audio is streaming to Bluetooth";
+                status.style.color = "green";
+
+                // Prevent screen sleep (if supported)
+                if (navigator.wakeLock) {
+                    try { await navigator.wakeLock.request('screen'); } catch(e){}
+                }
+
+            } catch (err) {
+                alert("Error accessing microphone: " + err.message);
+                console.error(err);
+            }
+        }
+
+        function stopListening() {
+            if (source) source.disconnect();
+            if (mediaStream) mediaStream.getTracks().forEach(track => track.stop());
+            if (audioContext) audioContext.close();
+
+            isRunning = false;
+            btn.classList.remove('active');
+            btn.innerHTML = "<span>TAP TO START</span>";
+            status.innerText = "Microphone is OFF";
+            status.style.color = "#333";
+        }
+    </script>
+</body>
+</html>
