@@ -3,75 +3,125 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Grandma's Listener</title>
+    <title>Grandma's Listener Pro</title>
     <style>
         body {
             font-family: system-ui, -apple-system, sans-serif;
-            background-color: #f0f0f0;
+            background-color: #222;
+            color: white;
             display: flex;
             flex-direction: column;
             align-items: center;
             justify-content: center;
             height: 100vh;
             margin: 0;
+            overflow: hidden;
         }
         
+        /* The Big Button */
         #toggleBtn {
-            width: 250px;
-            height: 250px;
+            width: 220px;
+            height: 220px;
             border-radius: 50%;
-            border: none;
-            font-size: 24px;
-            font-weight: bold;
-            color: white;
-            background-color: #2ecc71; /* Green for ON */
-            box-shadow: 0 10px 20px rgba(0,0,0,0.2);
+            border: 4px solid #444;
+            font-size: 20px;
+            font-weight: 800;
+            color: #222;
+            background-color: #eee;
+            box-shadow: 0 0 50px rgba(0,0,0,0.5);
             cursor: pointer;
-            transition: transform 0.1s, background-color 0.3s;
+            transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
             display: flex;
             flex-direction: column;
             align-items: center;
             justify-content: center;
-            gap: 10px;
-        }
-
-        #toggleBtn:active {
-            transform: scale(0.95);
+            margin-bottom: 40px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
         }
 
         #toggleBtn.active {
-            background-color: #e74c3c; /* Red for OFF */
-            animation: pulse 2s infinite;
+            background-color: #00e676; /* Bright Green */
+            border-color: #00e676;
+            box-shadow: 0 0 60px rgba(0, 230, 118, 0.6);
+            transform: scale(1.05);
         }
 
-        #status {
-            margin-top: 20px;
+        /* Volume Control Area */
+        .controls {
+            width: 80%;
+            max-width: 300px;
+            text-align: center;
+            background: #333;
+            padding: 20px;
+            border-radius: 15px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 15px;
             font-size: 1.2rem;
-            color: #333;
+            font-weight: bold;
         }
 
-        @keyframes pulse {
-            0% { box-shadow: 0 0 0 0 rgba(231, 76, 60, 0.7); }
-            70% { box-shadow: 0 0 0 20px rgba(231, 76, 60, 0); }
-            100% { box-shadow: 0 0 0 0 rgba(231, 76, 60, 0); }
+        /* Custom Slider Styling */
+        input[type=range] {
+            width: 100%;
+            height: 15px;
+            border-radius: 5px;
+            background: #555;
+            outline: none;
+            -webkit-appearance: none;
+        }
+
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 25px;
+            height: 25px;
+            border-radius: 50%;
+            background: #00e676;
+            cursor: pointer;
+        }
+
+        #volValue {
+            color: #00e676;
+            font-weight: bold;
         }
     </style>
 </head>
 <body>
 
     <button id="toggleBtn">
-        <span>TAP TO START</span>
+        <span id="btnText">Tap to Start</span>
     </button>
-    <p id="status">Microphone is OFF</p>
+
+    <div class="controls">
+        <label for="volume">Boost Volume: <span id="volValue">100%</span></label>
+        <input type="range" id="volume" min="1" max="5" step="0.1" value="1">
+    </div>
 
     <script>
         let audioContext;
         let mediaStream;
         let source;
+        let gainNode;
+        let compressor;
         let isRunning = false;
         
         const btn = document.getElementById('toggleBtn');
-        const status = document.getElementById('status');
+        const btnText = document.getElementById('btnText');
+        const volumeSlider = document.getElementById('volume');
+        const volValue = document.getElementById('volValue');
+
+        // Update percentage text when slider moves
+        volumeSlider.addEventListener('input', (e) => {
+            const val = e.target.value;
+            volValue.innerText = Math.round(val * 100) + "%";
+            if (gainNode) {
+                gainNode.gain.value = val;
+            }
+        });
 
         btn.addEventListener('click', async () => {
             if (!isRunning) {
@@ -83,53 +133,61 @@
 
         async function startListening() {
             try {
-                // 1. Initialize Audio Context (must be user-triggered)
                 audioContext = new (window.AudioContext || window.webkitAudioContext)();
                 
-                // 2. Request Mic Access
-                // echoCancellation: false reduces processing (lower latency) but risks feedback loop
-                // if she is wearing airtight headphones, false is better.
+                // Get Mic Input
                 mediaStream = await navigator.mediaDevices.getUserMedia({
                     audio: {
                         echoCancellation: false, 
-                        noiseSuppression: false,
-                        autoGainControl: true,
+                        noiseSuppression: true, // Turn on noise suppression for clarity
+                        autoGainControl: false, // Turn off AGC so we can manually control gain
                         latency: 0
                     }
                 });
 
-                // 3. Create Source and Connect to Destination (Speakers/Bluetooth)
                 source = audioContext.createMediaStreamSource(mediaStream);
-                source.connect(audioContext.destination);
 
-                // UI Updates
+                // 1. Create Compressor (Protects ears from sudden loud noises)
+                compressor = audioContext.createDynamicsCompressor();
+                compressor.threshold.setValueAtTime(-50, audioContext.currentTime);
+                compressor.knee.setValueAtTime(40, audioContext.currentTime);
+                compressor.ratio.setValueAtTime(12, audioContext.currentTime);
+                compressor.attack.setValueAtTime(0, audioContext.currentTime);
+                compressor.release.setValueAtTime(0.25, audioContext.currentTime);
+
+                // 2. Create Gain Node (The Volume Booster)
+                gainNode = audioContext.createGain();
+                gainNode.gain.value = volumeSlider.value; // Set to current slider value
+
+                // 3. Connect the Chain: Source -> Compressor -> Gain -> Speakers
+                source.connect(compressor);
+                compressor.connect(gainNode);
+                gainNode.connect(audioContext.destination);
+
                 isRunning = true;
                 btn.classList.add('active');
-                btn.innerHTML = "<span>LISTENING...</span><small>Tap to Stop</small>";
-                status.innerText = "Audio is streaming to Bluetooth";
-                status.style.color = "green";
-
-                // Prevent screen sleep (if supported)
+                btnText.innerText = "Listening...";
+                
+                // Keep screen awake
                 if (navigator.wakeLock) {
                     try { await navigator.wakeLock.request('screen'); } catch(e){}
                 }
 
             } catch (err) {
-                alert("Error accessing microphone: " + err.message);
-                console.error(err);
+                alert("Error: " + err.message);
             }
         }
 
         function stopListening() {
             if (source) source.disconnect();
+            if (gainNode) gainNode.disconnect();
+            if (compressor) compressor.disconnect();
             if (mediaStream) mediaStream.getTracks().forEach(track => track.stop());
             if (audioContext) audioContext.close();
 
             isRunning = false;
             btn.classList.remove('active');
-            btn.innerHTML = "<span>TAP TO START</span>";
-            status.innerText = "Microphone is OFF";
-            status.style.color = "#333";
+            btnText.innerText = "Tap to Start";
         }
     </script>
 </body>
